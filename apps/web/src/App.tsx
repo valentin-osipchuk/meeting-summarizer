@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { analyzeMeeting } from "./api/analyze";
 import type { AnalyzeResult } from "./api/types";
 
 type Status = "idle" | "loading" | "success" | "error";
 
 const MAX_TEXT_LENGTH = 20_000;
+const MAX_FILE_SIZE = 1_000_000;
 
 function toMarkdown(result: AnalyzeResult): string {
   const tasks =
@@ -24,11 +25,14 @@ function toMarkdown(result: AnalyzeResult): string {
 function App() {
   const [started, setStarted] = useState(false);
   const [text, setText] = useState("");
+  const [fileName, setFileName] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>("idle");
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const saved = localStorage.getItem("meeting-text");
@@ -72,6 +76,39 @@ function App() {
     }
   }
 
+  function handleClear() {
+    setText("");
+    setFileName(null);
+    setResult(null);
+    setError(null);
+    setValidationError(null);
+    setStatus("idle");
+  }
+
+  function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > MAX_FILE_SIZE) {
+      setValidationError("Файл слишком большой (максимум 1 МБ).");
+      e.target.value = "";
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const content = typeof reader.result === "string" ? reader.result : "";
+      setText(content.slice(0, MAX_TEXT_LENGTH));
+      setFileName(file.name);
+      setValidationError(null);
+    };
+    reader.onerror = () => {
+      setValidationError("Не удалось прочитать файл.");
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
   async function handleCopy() {
     if (!result) return;
     await navigator.clipboard.writeText(toMarkdown(result));
@@ -97,7 +134,6 @@ function App() {
       <div className="relative z-10 mx-auto max-w-3xl px-4 py-10 sm:px-6">
         {!started ? (
           <section className="relative mt-24 flex flex-col items-center text-center">
-            {/* Иконка */}
             <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-slate-700 bg-slate-900 shadow-lg">
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -132,7 +168,7 @@ function App() {
             <button
               type="button"
               onClick={() => setStarted(true)}
-              className="group mt-10 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-7 py-3.5 text-sm font-medium text-white shadow-lg shadow-indigo-950/50 transition hover:bg-indigo-500 hover:shadow-indigo-900/60"
+              className="group mt-10 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-7 py-3.5 text-sm font-medium text-white shadow-lg shadow-indigo-950/50 transition hover:bg-indigo-500 hover:shadow-indigo-900/60"
             >
               Начать
               <svg
@@ -163,12 +199,6 @@ function App() {
             </header>
 
             <section className="rounded-2xl border border-slate-800 bg-slate-900 p-5 shadow-lg">
-              <label
-                htmlFor="meeting-text"
-                className="block text-sm font-medium text-slate-300"
-              >
-                Текст встречи
-              </label>
               <textarea
                 id="meeting-text"
                 value={text}
@@ -178,7 +208,7 @@ function App() {
                 }}
                 rows={8}
                 maxLength={MAX_TEXT_LENGTH}
-                placeholder="Вставьте текст встречи: договорённости, задачи, ответственных и сроки…"
+                placeholder="Текст встречи: договорённости, задачи, ответственные и сроки…"
                 className="mt-2 w-full resize-y rounded-xl border border-slate-700 bg-slate-950 p-3 text-sm text-slate-100 placeholder:text-slate-600 outline-none transition focus:border-slate-500 focus:ring-2 focus:ring-slate-700"
                 disabled={status === "loading"}
               />
@@ -193,18 +223,52 @@ function App() {
                 </p>
               )}
 
-              <div className="mt-4 flex items-center gap-3">
+              <div className="mt-4 flex items-center gap-4">
                 <button
                   type="button"
                   onClick={handleAnalyze}
                   disabled={status === "loading"}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {status === "loading" && (
                     <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
                   )}
                   {status === "loading" ? "Обрабатываем…" : "Проанализировать"}
                 </button>
+
+                <button
+                  type="button"
+                  onClick={handleClear}
+                  disabled={status === "loading" || text.length === 0}
+                  className="cursor-pointer text-sm text-slate-400 transition hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  Очистить
+                </button>
+
+                <div className="ml-auto flex items-center gap-3">
+                  {fileName && (
+                    <span
+                      className="max-w-[180px] truncate text-xs text-slate-500"
+                      title={fileName}
+                    >
+                      {fileName}
+                    </span>
+                  )}
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept=".txt,.md,.text"
+                    onChange={handleFile}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="cursor-pointer text-sm text-slate-400 transition hover:text-white"
+                  >
+                    Загрузить файл
+                  </button>
+                </div>
               </div>
             </section>
 
@@ -217,7 +281,7 @@ function App() {
                 <button
                   type="button"
                   onClick={handleAnalyze}
-                  className="mt-3 rounded-lg border border-red-800 bg-red-900/40 px-3 py-1.5 text-sm font-medium text-red-200 transition hover:bg-red-900/70"
+                  className="mt-3 cursor-pointer rounded-lg border border-red-800 bg-red-900/40 px-3 py-1.5 text-sm font-medium text-red-200 transition hover:bg-red-900/70"
                 >
                   Повторить запрос
                 </button>
@@ -234,7 +298,7 @@ function App() {
                     <button
                       type="button"
                       onClick={handleCopy}
-                      className="text-sm text-slate-400 transition hover:text-white"
+                      className="cursor-pointer text-sm text-slate-400 transition hover:text-white"
                     >
                       {copied ? "Скопировано ✓" : "Скопировать"}
                     </button>
