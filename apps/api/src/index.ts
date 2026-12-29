@@ -9,8 +9,17 @@ const app = express();
 app.use(cors({ origin: true }));
 app.use(express.json({ limit: "1mb" }));
 
+const MAX_TEXT_LENGTH = 20_000;
+
 const AnalyzeSchema = z.object({
-  text: z.string().trim().min(1, "Текст встречи не может быть пустым"),
+  text: z
+    .string()
+    .trim()
+    .min(1, "Текст встречи не может быть пустым")
+    .max(
+      MAX_TEXT_LENGTH,
+      `Текст слишком длинный (максимум ${MAX_TEXT_LENGTH} символов)`,
+    ),
 });
 
 app.post("/api/analyze", async (req, res) => {

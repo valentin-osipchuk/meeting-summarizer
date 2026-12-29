@@ -1,10 +1,10 @@
 # Meeting Summarizer
 
-Веб-приложение: вставляешь расшифровку встречи — получаешь краткое резюме и список задач.
+Веб-приложение, которое превращает расшифровку встречи в краткое резюме и список задач.
 
 ## Стек
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS v4, Inter
 - **Backend:** Express, TypeScript, zod
 - **LLM:** DeepSeek через OpenAI SDK
 - **Монорепо:** pnpm workspaces
@@ -15,11 +15,16 @@
 ```
 apps/
   web/   — React + Vite + Tailwind
+    src/
+      App.tsx          — онбординг, форма, состояния, результат
+      api/
+        analyze.ts     — fetch к /api/analyze
+        types.ts       — Task, AnalyzeResult
   api/   — Express + DeepSeek
     src/
-      index.ts     — Express-сервер, роут POST /api/analyze
-      analyze.ts   — вызов DeepSeek с tool calling
-      types.ts     — Task, AnalyzeResult
+      index.ts         — Express-сервер, роут POST /api/analyze
+      analyze.ts       — вызов DeepSeek с tool calling + retry
+      types.ts         — Task, AnalyzeResult
 ```
 
 ## Требования
@@ -60,44 +65,31 @@ VITE_API_URL=http://localhost:3001
 
 ## Как работает
 
-1. Клиент валидирует текст: пустой или из пробелов → сообщение, запрос не уходит.
-2. `POST /api/analyze` с `{ text }`.
-3. Сервер валидирует через zod (`trim().min(1)`) и вызывает DeepSeek с **tool calling** — модель обязана вернуть `{ summary, tasks[] }` по схеме.
-4. Клиент показывает резюме и задачи. Нет задач → «На встрече не обсуждали задачи».
-5. Ошибка → понятное сообщение + «Повторить», текст сохраняется.
+1. При первом заходе — приветственный экран с кнопкой «Начать». После нажатия форма появляется с fade-in. Состояние сбрасывается только перезагрузкой страницы.
+2. Пользователь вставляет текст. Счётчик показывает `N / 20 000`. Текст сохраняется в `localStorage`.
+3. Клиент валидирует: пустой/пробелы → сообщение, запрос не уходит; >20 000 символов → сообщение, запрос не уходит.
+4. `POST /api/analyze` с `{ text }`.
+5. Сервер валидирует через zod (`trim().min(1).max(20000)`) и вызывает DeepSeek с **tool calling** — модель обязана вернуть `{ summary, tasks[] }` по схеме. При временных ошибках — retry с экспоненциальной задержкой (3 попытки).
+6. Клиент показывает резюме и задачи. Нет задач → «На встрече не обсуждали задачи».
+7. Ошибка → понятное сообщение + «Повторить», текст сохраняется.
+8. Кнопка «Скопировать» кладёт результат в Markdown в буфер обмена.
 
 ## Технические решения
 
-- **Express, а не NestJS** — NestJS 12 (ESM-only) плохо деплоится на Vercel в монорепо с pnpm: runtime не переваривает ESM, теряются symlinks, zero-config не находит точку входа. Express на Vercel работает предсказуемо и без магии.
-- **zod для валидации** — проще, чем class-validator, и не требует декораторов/reflect-metadata.
+- **Express** — Express на Vercel работает предсказуемо.
+- **zod для валидации** — проще class-validator, не требует декораторов и reflect-metadata.
 - **DeepSeek** — совместим с OpenAI SDK, дёшево и быстро.
 - **Tool calling, а не JSON Output** — гарантированная структура ответа, не нужно парсить свободный текст.
 - **Промпт** явно запрещает выдумывать ответственных и сроки; дата релиза не считается дедлайном задачи.
 - **`if (!process.env.VERCEL) app.listen(...)`** — локально сервер слушает порт, на Vercel экспортируется `app` как serverless-функция.
-
-## Деплой на Vercel
-
-Два проекта из одного репозитория:
-
-**Бэкенд:**
-
-- Root Directory: `apps/api`
-- Framework Preset: Other
-- Build Command: `pnpm vercel-build`
-- Env: `DEEPSEEK_API_KEY`, `DEEPSEEK_BASE_URL`, `DEEPSEEK_MODEL`
-
-**Фронтенд:**
-
-- Root Directory: `apps/web`
-- Framework Preset: Vite
-- Env: `VITE_API_URL=https://<бэкенд>.vercel.app`
-
-В `pnpm-workspace.yaml` добавлен `allowBuilds: { esbuild: true }` — иначе pnpm 12 блокирует postinstall esbuild и сборка на Vercel падает.
+- **Retry с экспоненциальной задержкой** — 3 попытки, задержки 500ms / 1000ms.
+- **`allowBuilds: { esbuild: true }`** в `pnpm-workspace.yaml` — иначе pnpm 12 блокирует postinstall esbuild и сборка на Vercel падает.
 
 ## Ограничения
 
 - Нет аутентификации и рейт-лиминга.
-- Нет стриминга и лимита длины текста.
+- Нет стриминга ответа.
+- Лимит текста — 20 000 символов, без чанкинга.
 - Нет кэширования.
 - DeepSeek prepaid — при нулевом балансе вернётся ошибка.
 - Vercel serverless — холодный старт, лимит времени функции.
@@ -105,10 +97,10 @@ VITE_API_URL=http://localhost:3001
 ## Что бы улучшил
 
 - Стриминг ответа (SSE).
-- Лимит длины текста + чанкинг.
+- Чанкинг для длинных транскриптов.
 - Кэш и рейт-лимит.
 - Тесты: unit на `analyzeMeeting`, e2e на `POST /api/analyze`.
-- Retry с экспоненциальной задержкой при ошибках DeepSeek.
+- Нормализация `dueDate` в ISO.
 
 ## Переменные окружения
 

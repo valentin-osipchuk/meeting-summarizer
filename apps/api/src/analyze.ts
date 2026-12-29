@@ -53,17 +53,34 @@ const ANALYZE_TOOL: OpenAI.Chat.Completions.ChatCompletionTool = {
   },
 };
 
+async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      lastError = e;
+      if (i < attempts - 1) {
+        await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+      }
+    }
+  }
+  throw lastError;
+}
+
 export async function analyzeMeeting(text: string): Promise<AnalyzeResult> {
-  const completion = await client.chat.completions.create({
-    model: MODEL,
-    messages: [
-      { role: "system", content: SYSTEM_PROMPT },
-      { role: "user", content: text },
-    ],
-    tools: [ANALYZE_TOOL],
-    tool_choice: { type: "function", function: { name: "save_analysis" } },
-    temperature: 0.2,
-  });
+  const completion = await withRetry(() =>
+    client.chat.completions.create({
+      model: MODEL,
+      messages: [
+        { role: "system", content: SYSTEM_PROMPT },
+        { role: "user", content: text },
+      ],
+      tools: [ANALYZE_TOOL],
+      tool_choice: { type: "function", function: { name: "save_analysis" } },
+      temperature: 0.2,
+    }),
+  );
 
   const toolCall = completion.choices[0]?.message?.tool_calls?.[0];
   if (!toolCall || toolCall.type !== "function") {
